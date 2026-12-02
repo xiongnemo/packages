@@ -37,6 +37,11 @@
       "repo": "xiongnemo/conch", "keep": 3, "scoop": true,
       "description": "Routing-table proxy shell with multi-hop chains, for the mihomo, xray and sing-box kernels.",
       "macports": { "port": "conch", "binary": "conch", "category": "net" }
+    },
+    {
+      "repo": "xiongnemo/anima", "keep": 3, "scoop": true,
+      "description": "Formally verified systems and UML modeling language, run on a VM or compiled to native code.",
+      "macports": { "port": "anima", "binary": "anima", "category": "lang" }
     }
   ]
 }

@@ -25,17 +25,18 @@ grep -v '^#' "$conf/sources.conf" | grep .
 # output is on, which needs a terminal, so a sync without one fails with
 # `can't read "verboseflag"` (fixed on macports-base master).
 sudo port -N -v sync
-port info --version --platforms saki nermius gp-socks tsumugi rj-socks conch
-sudo port -N install saki nermius gp-socks tsumugi rj-socks conch
-port installed saki nermius gp-socks tsumugi rj-socks conch
+port info --version --platforms saki nermius gp-socks tsumugi rj-socks conch anima
+sudo port -N install saki nermius gp-socks tsumugi rj-socks conch anima
+port installed saki nermius gp-socks tsumugi rj-socks conch anima
 
 "$prefix/bin/saki" --version
 "$prefix/bin/nermius" version
 "$prefix/bin/tsumugi" --version
 "$prefix/bin/rj-socks" -version
 "$prefix/bin/conch" version
+"$prefix/bin/anima" --version
 # gp-socks has no --version; --help prints its usage and exits non-zero. Kept in
 # a variable rather than piped to grep -q, which would SIGPIPE it under pipefail.
 usage=$("$prefix/bin/gp-socks" --help 2>&1 || true)
 grep -q "Usage of gp-socks" <<< "$usage"
-file "$prefix/bin/saki" "$prefix/bin/nermius" "$prefix/bin/gp-socks" "$prefix/bin/tsumugi" "$prefix/bin/rj-socks" "$prefix/bin/conch"
+file "$prefix/bin/saki" "$prefix/bin/nermius" "$prefix/bin/gp-socks" "$prefix/bin/tsumugi" "$prefix/bin/rj-socks" "$prefix/bin/conch" "$prefix/bin/anima"
