@@ -42,6 +42,11 @@
       "repo": "xiongnemo/anima", "keep": 3, "scoop": true,
       "description": "Formally verified systems and UML modeling language, run on a VM or compiled to native code.",
       "macports": { "port": "anima", "binary": "anima", "category": "lang" }
+    },
+    {
+      "repo": "xiongnemo/redis-cli-go", "keep": 3, "scoop": true,
+      "description": "redis-cli reimplemented in Go, behaving exactly like the real one.",
+      "macports": { "port": "redis-cli-go", "binary": "redis-cli-go", "category": "databases" }
     }
   ]
 }
