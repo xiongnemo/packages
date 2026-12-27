@@ -14,7 +14,20 @@ channel=${2:-nightly}
 prefix=/opt/local
 conf=$prefix/etc/macports
 
-sudo curl -fsSLo "$prefix/share/macports/nemo-macports.pub" "$base/keys/nemo-macports.pub"
+# A mirror that drops the connection or a portindex that crashes is not a fault
+# of the site, so the steps that depend on them get three tries; a site that is
+# really broken fails all three.
+retry() {
+  local attempt
+  for attempt in 1 2 3; do
+    "$@" && return
+    echo "::warning title=MacPorts test retried::attempt ${attempt} of 3 failed: $*"
+    [ "$attempt" -lt 3 ] && sleep $((attempt * 15))
+  done
+  return 1
+}
+
+sudo curl -fsSL --retry 5 --retry-all-errors -o "$prefix/share/macports/nemo-macports.pub" "$base/keys/nemo-macports.pub"
 echo "$prefix/share/macports/nemo-macports.pub" | sudo tee -a "$conf/pubkeys.conf" >/dev/null
 { echo "$base/macports/$channel/ports.tar"; cat "$conf/sources.conf"; } > sources.conf.new
 sudo mv sources.conf.new "$conf/sources.conf"
@@ -24,9 +37,12 @@ grep -v '^#' "$conf/sources.conf" | grep .
 # extracts an http(s) tarball source with only when verbose or when progress
 # output is on, which needs a terminal, so a sync without one fails with
 # `can't read "verboseflag"` (fixed on macports-base master).
-sudo port -N -v sync
+# A sync whose portindex crashed still exits 0, with no index of our tree, so it
+# only counts once a port of ours is found.
+sync_ports() { sudo port -N -v sync && port info --version saki; }
+retry sync_ports
 port info --version --platforms saki nermius gp-socks tsumugi rj-socks conch anima redis-cli-go
-sudo port -N install saki nermius gp-socks tsumugi rj-socks conch anima redis-cli-go
+retry sudo port -N install saki nermius gp-socks tsumugi rj-socks conch anima redis-cli-go
 port installed saki nermius gp-socks tsumugi rj-socks conch anima redis-cli-go
 
 "$prefix/bin/saki" --version

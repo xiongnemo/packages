@@ -115,9 +115,16 @@ jobs:
           # Until it answers, not a fixed second: on 2026-11-21 the Intel Mac
           # runner was still starting it after one. Any HTTP reply will do.
           for _ in $(seq 50); do curl -so /dev/null http://127.0.0.1:8080/ && break; sleep 0.2; done
-          status=0
-          docker run --rm --network host -e BASE=http://127.0.0.1:8080 -e APK_KEY="$(cat site/keys/apk-key-name)" \
-            "${{ matrix.image }}" sh -euc '
+          # Three tries: the packages, the distribution's mirrors and Docker Hub
+          # all answer over the network, and one 429 or DNS failure among them
+          # is no fault of the site. A broken package fails every time.
+          # --init: busybox wget leaves its TLS helper to PID 1, and when that is
+          # this sh, the helper's exit can interrupt the write that comes next
+          # ("can't create /etc/apk/repositories: Interrupted system call").
+          for attempt in 1 2 3; do
+            status=0
+            docker run --rm --init --network host -e BASE=http://127.0.0.1:8080 -e APK_KEY="$(cat site/keys/apk-key-name)" \
+              "${{ matrix.image }}" sh -euc '
               if command -v apt-get >/dev/null; then
                 export DEBIAN_FRONTEND=noninteractive
                 apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null
@@ -144,6 +151,10 @@ jobs:
               redis-cli-go --version
               gp-socks --help 2>&1 | grep -q "Usage of gp-socks"
             ' || status=$?
+            [ "$status" -ne 0 ] || break
+            echo "::warning title=Install on ${{ matrix.image }} failed::attempt ${attempt} of 3, exit ${status}"
+            [ "$attempt" -eq 3 ] || sleep $((attempt * 15))
+          done
           echo "== requests"
           cat server.log
           exit $status
@@ -254,7 +265,10 @@ jobs:
       - name: Install saki and nermius from the live site
         run: |
           set -euo pipefail
-          docker run --rm -e BASE "${{ matrix.image }}" sh -euc '
+          # Three tries and --init, as in the test job.
+          for attempt in 1 2 3; do
+            status=0
+            docker run --rm --init -e BASE "${{ matrix.image }}" sh -euc '
             if command -v apt-get >/dev/null; then
               export DEBIAN_FRONTEND=noninteractive
               apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null
@@ -280,7 +294,12 @@ jobs:
             anima --version
             redis-cli-go --version
             gp-socks --help 2>&1 | grep -q "Usage of gp-socks"
-          '
+          ' || status=$?
+            [ "$status" -ne 0 ] || break
+            echo "::warning title=Live install on ${{ matrix.image }} failed::attempt ${attempt} of 3, exit ${status}"
+            [ "$attempt" -eq 3 ] || sleep $((attempt * 15))
+          done
+          exit $status
 
   live-macports:
     name: Live MacPorts install on macos-latest

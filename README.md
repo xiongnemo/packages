@@ -143,4 +143,6 @@ amd64 and arm64. [`scripts/serve.py`](scripts/serve.py) serves the site and
 applies its `_redirects` the way Pages does, so each package really is fetched
 from GitHub through a 302. `test-macports` installs MacPorts on an arm64 and an
 Intel Mac runner, adds the site exactly as above and installs every port;
-`live-macports` does the same against the public URL.
+`live-macports` does the same against the public URL. An install gets three
+tries, since mirrors, Docker Hub and GitHub all fail now and then; a try that
+failed is left as a warning on the run.

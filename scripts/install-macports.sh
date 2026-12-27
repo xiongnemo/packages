@@ -11,8 +11,18 @@ if [ -z "$url" ]; then
   exit 1
 fi
 echo "macOS $(sw_vers -productVersion) $(uname -m): ${url##*/}"
-curl -fsSLo MacPorts.pkg "$url"
-sudo installer -pkg MacPorts.pkg -target / >/dev/null
+curl -fsSL --retry 5 --retry-all-errors -o MacPorts.pkg "$url"
+
+# The installer fails now and then on the hosted runners. It reports why on
+# stdout, so that is kept and shown when it does.
+for attempt in 1 2 3; do
+  sudo installer -verbose -pkg MacPorts.pkg -target / > installer.log 2>&1 && break
+  echo "::warning title=MacPorts installer failed::attempt ${attempt} of 3"
+  cat installer.log
+  tail -n 40 /var/log/install.log || true
+  [ "$attempt" -lt 3 ] || exit 1
+  sleep $((attempt * 10))
+done
 echo /opt/local/bin >> "$GITHUB_PATH"
 echo /opt/local/sbin >> "$GITHUB_PATH"
 /opt/local/bin/port version

@@ -26,12 +26,14 @@ and the packages its older releases still carry must not be offered as current.
 
 import gzip
 import hashlib
+import http.client
 import io
 import json
 import os
 import shutil
 import sys
 import tarfile
+import time
 import urllib.request
 from pathlib import Path
 
@@ -39,18 +41,48 @@ API = "https://api.github.com"
 FORMATS = (".deb", ".rpm", ".apk")
 
 
-def api(path):
-    request = urllib.request.Request(API + path, headers={"Accept": "application/vnd.github+json"})
+def retrying(fetch, what):
+    """Call fetch(), again after a pause when GitHub fails rather than refuses.
+
+    raw.githubusercontent.com answered 503 "Backend.max_conn reached" in bursts
+    in December 2026, and one such answer used to fail the whole run. A 4xx is
+    GitHub's real answer and is raised at once.
+    """
+    for pause in (2, 5, 15, 30, None):
+        try:
+            return fetch()
+        except (OSError, http.client.HTTPException) as error:  # URLError and timeouts are OSErrors
+            code = getattr(error, "code", None)
+            if pause is None or (code is not None and code < 500 and code not in (408, 429)):
+                raise
+            print(f"{what}: {error}; trying again in {pause}s", file=sys.stderr, flush=True)
+            time.sleep(pause)
+
+
+def get(url, accept="application/vnd.github+json"):
+    """The body of a GitHub API response, asked for with $GH_TOKEN when it is set."""
+    request = urllib.request.Request(url, headers={"Accept": accept})
     token = os.environ.get("GH_TOKEN")
     if token:
         request.add_header("Authorization", f"Bearer {token}")
-    with urllib.request.urlopen(request, timeout=60) as response:
-        return json.load(response)
+
+    def fetch():
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return response.read()
+
+    return retrying(fetch, url)
+
+
+def api(path):
+    return json.loads(get(API + path))
 
 
 def download(url, target):
-    with urllib.request.urlopen(url, timeout=300) as response, open(target, "wb") as out:
-        shutil.copyfileobj(response, out)
+    def fetch():
+        with urllib.request.urlopen(url, timeout=300) as response:
+            return response.read()  # in one read, which notices a transfer cut short
+
+    Path(target).write_bytes(retrying(fetch, url))
 
 
 def sha256(path):

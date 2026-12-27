@@ -18,20 +18,11 @@ import json
 import os
 import re
 import sys
-import urllib.request
 from pathlib import Path
 
-API = "https://api.github.com"
+from collect import API, get
+
 ARCHES = {"64bit": "x64", "arm64": "arm64", "32bit": "x86"}
-
-
-def get(url):
-    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
-    token = os.environ.get("GH_TOKEN")
-    if token:
-        request.add_header("Authorization", f"Bearer {token}")
-    with urllib.request.urlopen(request, timeout=60) as response:
-        return response.read()
 
 
 def urls(manifest):
@@ -50,7 +41,9 @@ def main():
     for item in json.loads(get(f"{API}/repos/{bucket}/contents/bucket")):
         if not item["name"].endswith(".json"):
             continue
-        manifest = json.loads(get(item["download_url"]))
+        # Through the API, not download_url: that is raw.githubusercontent.com,
+        # which answers 503 under load where the API does not.
+        manifest = json.loads(get(item["url"], "application/vnd.github.raw+json"))
         repo = repos.get(manifest.get("homepage", "").rstrip("/").lower())
         if not repo:
             continue
