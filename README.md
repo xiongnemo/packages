@@ -86,10 +86,20 @@ listed in [`projects.json`](projects.json), with how many releases per channel
 to keep and the one-line description the landing page's project list shows.
 Prereleases are `nightly`, the rest `stable`.
 
+A run publishes only what its dispatch changed. When the packages are exactly
+those the published site already offers, as after every release of a
+`windows_only` project, the published indices are kept byte for byte, only the
+landing page is written again, and the install tests are skipped
+([`scripts/scope.py`](scripts/scope.py)). A changed package goes the whole way,
+and for every project at once: each index is one signed file per channel (apt,
+dnf, MacPorts) or per channel and architecture (apk), shared by all of them. A
+push, a manual run and the six-hourly schedule always go the whole way too.
+
 A project marked `"windows_only": true` (nemosh since 2026-11-17, and
 nemoterm) is not indexed for apt, dnf, apk or MacPorts, even where older
 releases still carry packages: it is listed for the landing page and to pass
-its dispatches on to Scoop.
+its dispatches on to Scoop. The version the page shows for it is the one the
+bucket installs, so its run waits up to four minutes for the bucket to have it.
 
 The landing page's support matrix shows, per project, the architectures apt,
 dnf, apk, MacPorts and Scoop are offered. apt and dnf are read back from the

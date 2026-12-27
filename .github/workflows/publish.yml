@@ -4,6 +4,11 @@ name: Publish
 # is no state here to go stale or to be written by two runs at once; the
 # concurrency group only keeps deploys in order.
 #
+# A dispatch that changes no package -- nemosh and nemoterm are Windows only, and
+# Scoop's -- keeps the published indices, which are tested already, and only
+# writes the landing page again (scripts/scope.py). Everything else goes the
+# whole way: build, install on every system, deploy, install from the live site.
+#
 # A project's release job dispatches `release-published` with the tag it just
 # published. The schedule is the backstop for releases that could not dispatch.
 
@@ -30,6 +35,8 @@ jobs:
     # A job left to GitHub's six-hour default once hung that long in silence on
     # 2026-10-22, and the concurrency group held every later run behind it.
     timeout-minutes: 30
+    outputs:
+      scope: ${{ steps.scope.outputs.scope }}
     steps:
       - uses: actions/checkout@v4
 
@@ -54,9 +61,25 @@ jobs:
           fi
           python3 scripts/collect.py projects.json work site "${include[@]}"
           python3 scripts/macports.py projects.json work site "${include[@]}"
-          python3 scripts/scoop.py projects.json work/scoop.json
+          python3 scripts/scoop.py projects.json work/scoop.json "${include[@]}"
+
+      # full: new indices. page: only the landing page changed. none: not even that.
+      - name: Decide what to publish
+        id: scope
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: |
+          set -euo pipefail
+          scope=$(python3 scripts/scope.py site)
+          if [ "$scope" = page ]; then
+            cp site/index.html work/index.published.html
+            python3 scripts/landing.py site "$SITE_URL" projects.json work/scoop.json
+            if cmp -s work/index.published.html site/index.html; then scope=none; fi
+          fi
+          echo "scope=$scope" | tee -a "$GITHUB_OUTPUT"
 
       - name: Index and sign
+        if: steps.scope.outputs.scope == 'full'
         env:
           GPG_SIGNING_KEY: ${{ secrets.GPG_SIGNING_KEY }}
           APK_SIGNING_KEY: ${{ secrets.APK_SIGNING_KEY }}
@@ -83,6 +106,7 @@ jobs:
   test:
     name: Install on ${{ matrix.image }} (${{ matrix.arch }})
     needs: build
+    if: needs.build.outputs.scope == 'full'
     timeout-minutes: 20
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     strategy:
@@ -165,6 +189,7 @@ jobs:
   test-macports:
     name: MacPorts install on ${{ matrix.runner }}
     needs: build
+    if: needs.build.outputs.scope == 'full'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -200,9 +225,14 @@ jobs:
   # push is live within a minute and nothing here holds a Cloudflare token.
   deploy:
     name: Deploy
-    needs: [test, test-macports]
+    needs: [build, test, test-macports]
     timeout-minutes: 10
-    if: github.event_name != 'pull_request'
+    # New indices only after every install test; a landing page alone has none to
+    # wait for, and a skipped job would skip this one without !cancelled().
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' && needs.build.result == 'success' &&
+      (needs.build.outputs.scope == 'page' ||
+      (needs.build.outputs.scope == 'full' && needs.test.result == 'success' && needs.test-macports.result == 'success'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -229,7 +259,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
-          git commit -q -m "Site built by ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          # scripts/scope.py looks for the "From" line.
+          git commit -q -m "Site built by ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" -m "From ${GITHUB_SHA}"
           git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" site:site
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "site branch: $(git rev-parse HEAD)"
@@ -239,9 +270,9 @@ jobs:
   # together, not just a local stand-in for them.
   verify-live:
     name: Live install on ${{ matrix.image }}
-    needs: deploy
+    needs: [build, deploy]
     timeout-minutes: 15
-    if: needs.deploy.outputs.commit != ''
+    if: needs.build.outputs.scope == 'full' && needs.deploy.outputs.commit != ''
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -303,8 +334,8 @@ jobs:
 
   live-macports:
     name: Live MacPorts install on macos-latest
-    needs: deploy
-    if: needs.deploy.outputs.commit != ''
+    needs: [build, deploy]
+    if: needs.build.outputs.scope == 'full' && needs.deploy.outputs.commit != ''
     runs-on: macos-latest
     timeout-minutes: 30
     env:
