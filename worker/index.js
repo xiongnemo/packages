@@ -61,10 +61,26 @@ async function siteCommit(ctx) {
   }
 }
 
-function fileAt(commit, path) {
-  return fetch(`https://raw.githubusercontent.com/${REPO}/${commit}/${path}`, {
-    cf: { cacheEverything: true, cacheTtl: 86400 },
-  });
+// raw.githubusercontent.com answers 503 "Backend.max_conn reached" in bursts,
+// and every new site commit starts with nothing cached, so a failure is asked
+// again before it is passed on. Only successes are kept for the day: a plain
+// cacheTtl applies whatever the status, and could keep a 503 that long too.
+const RETRY_PAUSES = [250, 750, 1500];
+
+async function fileAt(commit, path) {
+  for (let attempt = 0; ; attempt++) {
+    let res;
+    try {
+      res = await fetch(`https://raw.githubusercontent.com/${REPO}/${commit}/${path}`, {
+        cf: { cacheEverything: true, cacheTtlByStatus: { "200-299": 86400, 404: 60, "429": -1, "500-599": -1 } },
+      });
+    } catch (err) {
+      res = new Response(`${err.message}\n`, { status: 502 });
+    }
+    if ((res.status < 500 && res.status !== 429) || attempt === RETRY_PAUSES.length) return res;
+    await res.body?.cancel();
+    await new Promise((done) => setTimeout(done, RETRY_PAUSES[attempt]));
+  }
 }
 
 const rulesByCommit = new Map();
@@ -72,6 +88,9 @@ const rulesByCommit = new Map();
 async function rules(commit) {
   if (rulesByCommit.has(commit)) return rulesByCommit.get(commit);
   const res = await fileAt(commit, "_redirects");
+  // Not taken as "no rules": that would be remembered for this commit, and
+  // every package would be a 404 until the next one.
+  if (!res.ok && res.status !== 404) throw new Error(`_redirects: ${res.status}`);
   const statics = new Map();
   const dynamics = [];
   for (let line of (res.ok ? await res.text() : "").split("\n")) {
@@ -121,7 +140,12 @@ export default {
     } catch (err) {
       return new Response(`site unavailable: ${err.message}\n`, { status: 503, headers: { "Retry-After": "60" } });
     }
-    const redirect = resolve(await rules(commit), path);
+    let redirect;
+    try {
+      redirect = resolve(await rules(commit), path);
+    } catch (err) {
+      return new Response(`upstream ${err.message}\n`, { status: 502, headers: { "Retry-After": "30", "X-Site-Commit": commit } });
+    }
     if (redirect) {
       return new Response(null, { status: redirect.status, headers: { Location: redirect.destination, "X-Site-Commit": commit } });
     }
